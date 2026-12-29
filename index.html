@@ -1344,6 +1344,10 @@ function openApplicantForm(formId) {
       ui.formValues[q.id] = { country: 'Indonesia', province: '', city: '' };
     } else if (q.type === 'setoran_schedule') {
       ui.formValues[q.id] = { day: 'Rabu', time: '19:00', zone: 'WIB' };
+    } else if (q.type === 'checkbox' || q.type === 'bootcamp_sessions') {
+      ui.formValues[q.id] = [];
+    } else if (q.type === 'time24') {
+      ui.formValues[q.id] = '09:00';
     } else if (q.type === 'phone') {
       ui.formValues[q.id + '_code'] = '+62';
       ui.formValues[q.id + '_num'] = '';
@@ -1424,25 +1428,9 @@ function validateFormPage(form, pageNum) {
       }
       return;
     }
-    if (q.type === 'checkbox') {
-      const arr = Array.isArray(ui.formValues[q.id]) ? [...ui.formValues[q.id]] : [];
-      const otherOn = !!ui.formValues[q.id + '_other_checked'];
-      const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
-      const minSel = Math.max(1, Number(q.minSelect) || 1);
-      if (otherOn && !otherTxt) {
-        errors[q.id] = 'Mohon isi kolom Lainnya.';
-        return;
-      }
-      if (otherOn && otherTxt) arr.push('Lainnya: ' + otherTxt);
-      finalAnswers[q.id] = arr;
-      if (q.required && arr.length < minSel) {
-        errors[q.id] = `Pilih minimal ${minSel} opsi.`;
-      }
-      return;
-    }
     if (q.type === 'bootcamp_sessions') {
-      finalAnswers[q.id] = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
-      if (f.allowBootcampPickSessions && q.required && !finalAnswers[q.id].length) {
+      const arr = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
+      if (form.allowBootcampPickSessions && q.required && arr.length === 0) {
         errors[q.id] = 'Pilih minimal satu sesi Bootcamp.';
       }
       return;
@@ -1456,8 +1444,8 @@ function validateFormPage(form, pageNum) {
     } else if (q.type === 'number' && v) {
       const n = Number(v);
       if (!Number.isFinite(n)) errors[q.id] = 'Isi hanya dengan angka.';
-      else if (q.min && n < q.min) errors[q.id] = `Minimal ${q.min}.`;
-      else if (q.max && n > q.max) errors[q.id] = `Maksimal ${q.max}.`;
+      else if (q.min !== undefined && q.min !== '' && n < Number(q.min)) errors[q.id] = `Minimal ${q.min}.`;
+      else if (q.max !== undefined && q.max !== '' && n > Number(q.max)) errors[q.id] = `Maksimal ${q.max}.`;
     }
   });
   return errors;
@@ -1947,7 +1935,7 @@ function renderQuestionCard(form, q, idx) {
           <input type="text" class="input-base text-sm min-h-[38px] py-1.5 flex-1 min-w-[180px]"
             placeholder="Silakan isi..."
             value="${esc(ui.formValues[q.id + '_other'] || '')}"
-            onfocus="if(ui.formValues['${esc(q.id)}']!=='__OTHER__'){setFormVal('${esc(q.id)}','__OTHER__',true);}"
+            onfocus="ui.formValues['${esc(q.id)}']='__OTHER__'; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}']; const r=this.parentElement.querySelector('input[type=radio]'); if(r) r.checked=true; this.parentElement.parentElement.querySelectorAll('.choice-card').forEach(c=>c.classList.remove('selected')); this.parentElement.classList.add('selected');"
             oninput="ui.formValues['${esc(q.id)}']='__OTHER__'; ui.formValues['${esc(q.id)}_other']=this.value; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}'];" />
         </div>` : ''}
     </div>`;
@@ -2008,7 +1996,7 @@ function renderQuestionCard(form, q, idx) {
         <div class="choice-card flex-wrap ${otherChecked ? 'selected' : ''}">
           <label class="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
             <input type="checkbox" ${otherChecked ? 'checked' : ''}
-              onchange="ui.formValues['${esc(q.id)}_other_checked']=this.checked; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}']; render();" />
+              onchange="ui.formValues['${esc(q.id)}_other_checked']=this.checked; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}']; this.closest('.choice-card').classList.toggle('selected', this.checked);" />
             <span class="text-sm sm:text-[15px] font-medium text-navy-800">Lainnya:</span>
           </label>
           <input type="text" class="input-base text-sm min-h-[38px] py-1.5 flex-1 min-w-[180px]"
@@ -2240,6 +2228,8 @@ function saveActiveFormExplicit() {
 function openFormSubmissions(formId) {
   ui.editingFormId = formId;
   ui.adminFormFilter = formId;
+  ui.adminStatusFilter = 'ALL';
+  ui.adminSearch = '';
   ui.editorSubTab = 'submissions';
   ui.adminTab = 'editor';
   render();
@@ -2349,14 +2339,38 @@ function handleFormSubmit(e) {
       }
       return;
     }
+    if (q.type === 'checkbox') {
+      const arr = Array.isArray(ui.formValues[q.id]) ? [...ui.formValues[q.id]] : [];
+      const otherOn = !!ui.formValues[q.id + '_other_checked'];
+      const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
+      const minSel = Math.max(1, Number(q.minSelect) || 1);
+      if (otherOn && !otherTxt) {
+        errors[q.id] = 'Mohon isi kolom Lainnya.';
+        return;
+      }
+      if (otherOn && otherTxt) arr.push('Lainnya: ' + otherTxt);
+      finalAnswers[q.id] = arr;
+      if (q.required && arr.length < minSel) {
+        errors[q.id] = `Pilih minimal ${minSel} opsi.`;
+      }
+      return;
+    }
+    if (q.type === 'bootcamp_sessions') {
+      const arr = Array.isArray(ui.formValues[q.id]) ? [...ui.formValues[q.id]] : [];
+      finalAnswers[q.id] = arr;
+      if (f.allowBootcampPickSessions && q.required && arr.length === 0) {
+        errors[q.id] = 'Pilih minimal satu sesi Bootcamp.';
+      }
+      return;
+    }
     const v = String(ui.formValues[q.id] ?? '').trim();
     if (q.required && !v) {
       errors[q.id] = 'Pertanyaan ini wajib diisi.';
     } else if (q.type === 'number' && v) {
       const n = Number(v);
       if (!Number.isFinite(n)) errors[q.id] = 'Isi hanya dengan angka.';
-      else if (q.min && n < q.min) errors[q.id] = `Minimal ${q.min}.`;
-      else if (q.max && n > q.max) errors[q.id] = `Maksimal ${q.max}.`;
+      else if (q.min !== undefined && q.min !== '' && n < Number(q.min)) errors[q.id] = `Minimal ${q.min}.`;
+      else if (q.max !== undefined && q.max !== '' && n > Number(q.max)) errors[q.id] = `Maksimal ${q.max}.`;
     }
     if (v === '__OTHER__') {
       const ot = String(ui.formValues[q.id + '_other'] || '').trim();
@@ -2370,6 +2384,10 @@ function handleFormSubmit(e) {
   ui.formErrors = errors;
   const errIds = Object.keys(errors);
   if (errIds.length > 0) {
+    const firstErrQ = f.questions.find(q => q.id === errIds[0]);
+    if (firstErrQ && (Number(firstErrQ.page) || 1) !== ui.currentPage) {
+      ui.currentPage = Number(firstErrQ.page) || 1;
+    }
     render();
     showToast(`Ada ${errIds.length} pertanyaan wajib yang belum lengkap.`, 'error');
     const el = document.getElementById('qcard-' + errIds[0]);
