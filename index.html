@@ -1409,7 +1409,10 @@ function validateFormPage(form, pageNum) {
     }
     if (q.type === 'checkbox') {
       const arr = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
-      if (q.required && arr.length === 0) errors[q.id] = 'Pilih minimal satu opsi.';
+      const otherOn = !!ui.formValues[q.id + '_other_checked'];
+      const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
+      if (otherOn && !otherTxt) errors[q.id] = 'Mohon isi kolom Lainnya.';
+      else if (q.required && arr.length === 0 && !(otherOn && otherTxt)) errors[q.id] = 'Pilih minimal satu opsi.';
       return;
     }
     if (q.type === 'domicile') {
@@ -1420,8 +1423,13 @@ function validateFormPage(form, pageNum) {
       return;
     }
     if (q.type === 'checkbox') {
-      finalAnswers[q.id] = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
-      if (q.required && !finalAnswers[q.id].length) errors[q.id] = 'Pilih minimal satu opsi.';
+      const arr = Array.isArray(ui.formValues[q.id]) ? [...ui.formValues[q.id]] : [];
+      const otherOn = !!ui.formValues[q.id + '_other_checked'];
+      const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
+      if (otherOn && !otherTxt) { errors[q.id] = 'Mohon isi kolom Lainnya.'; return; }
+      if (otherOn && otherTxt) arr.push('Lainnya: ' + otherTxt);
+      finalAnswers[q.id] = arr;
+      if (q.required && !arr.length) errors[q.id] = 'Pilih minimal satu opsi.';
       return;
     }
     if (q.type === 'bootcamp_sessions') {
@@ -1432,7 +1440,10 @@ function validateFormPage(form, pageNum) {
       return;
     }
     const v = String(ui.formValues[q.id] ?? '').trim();
-    if (q.required && !v) {
+    if (v === '__OTHER__') {
+      const ot = String(ui.formValues[q.id + '_other'] || '').trim();
+      if (!ot) errors[q.id] = 'Mohon isi kolom Lainnya.';
+    } else if (q.required && !v) {
       errors[q.id] = 'Pertanyaan ini wajib diisi.';
     } else if (q.type === 'number' && v) {
       const n = Number(v);
@@ -1910,6 +1921,7 @@ function renderQuestionCard(form, q, idx) {
         </div>
       </div>`;
   } else if (q.type === 'radio') {
+    const isOther = val === '__OTHER__';
     inputHtml = `<div class="space-y-2">
       ${(q.options || []).map(opt => `
         <label class="choice-card ${val === opt ? 'selected' : ''}">
@@ -1917,12 +1929,33 @@ function renderQuestionCard(form, q, idx) {
             onchange="setFormVal('${esc(q.id)}', '${esc(opt)}', true)" />
           <span class="text-sm sm:text-[15px] font-medium text-navy-800">${esc(opt)}</span>
         </label>`).join('')}
+      ${q.allowOther ? `
+        <div class="choice-card flex-wrap ${isOther ? 'selected' : ''}">
+          <label class="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
+            <input type="radio" name="${esc(q.id)}" value="__OTHER__" ${isOther ? 'checked' : ''}
+              onchange="setFormVal('${esc(q.id)}', '__OTHER__', true)" />
+            <span class="text-sm sm:text-[15px] font-medium text-navy-800">Lainnya:</span>
+          </label>
+          <input type="text" class="input-base text-sm min-h-[38px] py-1.5 flex-1 min-w-[180px]"
+            placeholder="Silakan isi..."
+            value="${esc(ui.formValues[q.id + '_other'] || '')}"
+            onfocus="if(ui.formValues['${esc(q.id)}']!=='__OTHER__'){setFormVal('${esc(q.id)}','__OTHER__',true);}"
+            oninput="ui.formValues['${esc(q.id)}']='__OTHER__'; ui.formValues['${esc(q.id)}_other']=this.value; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}'];" />
+        </div>` : ''}
     </div>`;
   } else if (q.type === 'dropdown') {
-    inputHtml = `<select class="input-base" onchange="setFormVal('${esc(q.id)}', this.value)">
-      <option value="">-- Pilih jawaban --</option>
-      ${(q.options || []).map(opt => `<option value="${esc(opt)}" ${val === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
-    </select>`;
+    const isOther = val === '__OTHER__';
+    inputHtml = `<div class="space-y-2">
+      <select class="input-base" onchange="setFormVal('${esc(q.id)}', this.value, ${q.allowOther ? 'true' : 'false'})">
+        <option value="">-- Pilih jawaban --</option>
+        ${(q.options || []).map(opt => `<option value="${esc(opt)}" ${val === opt ? 'selected' : ''}>${esc(opt)}</option>`).join('')}
+        ${q.allowOther ? `<option value="__OTHER__" ${isOther ? 'selected' : ''}>Lainnya (silakan isi)</option>` : ''}
+      </select>
+      ${q.allowOther && isOther ? `
+        <input type="text" class="input-base text-sm" placeholder="Silakan isi jawaban lainnya..."
+          value="${esc(ui.formValues[q.id + '_other'] || '')}"
+          oninput="ui.formValues['${esc(q.id)}_other']=this.value; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}'];" />` : ''}
+    </div>`;
   } else if (q.type === 'confirm') {
     inputHtml = `
       <label class="choice-card ${val === 'Sudah' ? 'selected' : ''}">
@@ -1953,6 +1986,7 @@ function renderQuestionCard(form, q, idx) {
     }
   } else if (q.type === 'checkbox') {
     const selected = Array.isArray(val) ? val : [];
+    const otherChecked = !!ui.formValues[q.id + '_other_checked'];
     inputHtml = `<div class="space-y-2">
       ${(q.options || []).map((opt, oi) => {
         const checked = selected.includes(opt);
@@ -1962,6 +1996,18 @@ function renderQuestionCard(form, q, idx) {
             <span class="text-sm sm:text-[15px] font-medium text-navy-800">${esc(opt)}</span>
           </label>`;
       }).join('')}
+      ${q.allowOther ? `
+        <div class="choice-card flex-wrap ${otherChecked ? 'selected' : ''}">
+          <label class="inline-flex items-center gap-2.5 cursor-pointer shrink-0">
+            <input type="checkbox" ${otherChecked ? 'checked' : ''}
+              onchange="ui.formValues['${esc(q.id)}_other_checked']=this.checked; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}']; render();" />
+            <span class="text-sm sm:text-[15px] font-medium text-navy-800">Lainnya:</span>
+          </label>
+          <input type="text" class="input-base text-sm min-h-[38px] py-1.5 flex-1 min-w-[180px]"
+            placeholder="Silakan isi..."
+            value="${esc(ui.formValues[q.id + '_other'] || '')}"
+            oninput="ui.formValues['${esc(q.id)}_other_checked']=true; ui.formValues['${esc(q.id)}_other']=this.value; if(ui.formErrors['${esc(q.id)}']) delete ui.formErrors['${esc(q.id)}'];" />
+        </div>` : ''}
     </div>`;
   } else if (q.type === 'linear_scale') {
     const minS = Number.isFinite(Number(q.scaleMin)) ? Number(q.scaleMin) : 1;
@@ -2277,7 +2323,13 @@ function handleFormSubmit(e) {
       else if (q.min && n < q.min) errors[q.id] = `Minimal ${q.min}.`;
       else if (q.max && n > q.max) errors[q.id] = `Maksimal ${q.max}.`;
     }
-    finalAnswers[q.id] = v;
+    if (v === '__OTHER__') {
+      const ot = String(ui.formValues[q.id + '_other'] || '').trim();
+      if (!ot) errors[q.id] = 'Mohon isi kolom Lainnya.';
+      finalAnswers[q.id] = ot ? ('Lainnya: ' + ot) : '';
+    } else {
+      finalAnswers[q.id] = v;
+    }
   });
 
   ui.formErrors = errors;
@@ -3965,11 +4017,17 @@ function renderQModalDynamicFields(type, data = {}) {
               </button>
             </div>`).join('')}
         </div>
-        ${(type === 'radio' || type === 'dropdown') ? `
-          <div class="pt-2 border-t border-cream-200">
-            <label class="block text-[11px] font-bold text-gray-600 mb-1">Blokir & hentikan jika memilih opsi (opsional)</label>
-            <input type="text" id="q-block-val" class="input-base text-xs min-h-[36px]" value="${esc(data.blockIfValue || '')}" placeholder="Contoh: Ikhwan" />
-          </div>` : ''}
+        <div class="pt-2 border-t border-cream-200 space-y-2.5">
+          <label class="inline-flex items-center gap-2 text-xs font-bold text-navy-800 cursor-pointer">
+            <input type="checkbox" id="q-allow-other" ${data.allowOther ? 'checked' : ''} class="w-4 h-4 accent-navy-800" />
+            Tambahkan opsi "Lainnya (silakan isi)"
+          </label>
+          ${(type === 'radio' || type === 'dropdown') ? `
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">Blokir & hentikan jika memilih opsi (opsional)</label>
+              <input type="text" id="q-block-val" class="input-base text-xs min-h-[36px]" value="${esc(data.blockIfValue || '')}" placeholder="Contoh: Ikhwan" />
+            </div>` : ''}
+        </div>
       </div>`;
   } else if (type === 'confirm') {
     box.innerHTML = `
@@ -4050,14 +4108,18 @@ function renderQModalDynamicFields(type, data = {}) {
 function addQDraftOpt() {
   _qDraftOpts.push('Opsi ' + (_qDraftOpts.length + 1));
   const sel = document.querySelector('#q-editor-form select[name="type"]');
-  renderQModalDynamicFields(sel ? sel.value : 'radio', {});
+  const ao = document.getElementById('q-allow-other');
+  const bv = document.getElementById('q-block-val');
+  renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, blockIfValue: bv ? bv.value : '' });
 }
 
 function removeQDraftOpt(i) {
   if (_qDraftOpts.length <= 1) return;
   _qDraftOpts.splice(i, 1);
   const sel = document.querySelector('#q-editor-form select[name="type"]');
-  renderQModalDynamicFields(sel ? sel.value : 'radio', {});
+  const ao = document.getElementById('q-allow-other');
+  const bv = document.getElementById('q-block-val');
+  renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, blockIfValue: bv ? bv.value : '' });
 }
 
 function updateQuestionModalType(newType) {
@@ -4205,6 +4267,8 @@ function saveQuestionModal(e, qId) {
   const cleanOpts = (type === 'radio' || type === 'checkbox' || type === 'dropdown')
     ? _qDraftOpts.map(s => String(s || '').trim()).filter(Boolean)
     : [];
+  const allowOtherEl = document.getElementById('q-allow-other');
+  const allowOther = allowOtherEl ? !!allowOtherEl.checked : false;
   const blockEl = document.getElementById('q-block-val');
   const blockVal = blockEl ? String(blockEl.value || '').trim() : '';
   const confirmEl = document.getElementById('q-confirm-text');
@@ -4224,6 +4288,7 @@ function saveQuestionModal(e, qId) {
     hint: String(fd.get('hint') || '').trim(),
     required: (type === 'description' || type === 'infaq_info' || type === 'payment_info') ? false : (fd.get('required') === 'on'),
     options: cleanOpts,
+    allowOther,
     blockIfValue: blockVal,
     blockMessage: blockVal ? `Maaf pilihan "${blockVal}" belum memenuhi syarat kelas ini.` : '',
     confirmText: confirmText || 'Sudah',
