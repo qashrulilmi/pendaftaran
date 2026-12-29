@@ -1411,8 +1411,10 @@ function validateFormPage(form, pageNum) {
       const arr = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
       const otherOn = !!ui.formValues[q.id + '_other_checked'];
       const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
+      const total = arr.length + (otherOn && otherTxt ? 1 : 0);
+      const minSel = Math.max(1, Number(q.minSelect) || 1);
       if (otherOn && !otherTxt) errors[q.id] = 'Mohon isi kolom Lainnya.';
-      else if (q.required && arr.length === 0 && !(otherOn && otherTxt)) errors[q.id] = 'Pilih minimal satu opsi.';
+      else if (q.required && total < minSel) errors[q.id] = `Pilih minimal ${minSel} opsi.`;
       return;
     }
     if (q.type === 'domicile') {
@@ -1426,10 +1428,16 @@ function validateFormPage(form, pageNum) {
       const arr = Array.isArray(ui.formValues[q.id]) ? [...ui.formValues[q.id]] : [];
       const otherOn = !!ui.formValues[q.id + '_other_checked'];
       const otherTxt = String(ui.formValues[q.id + '_other'] || '').trim();
-      if (otherOn && !otherTxt) { errors[q.id] = 'Mohon isi kolom Lainnya.'; return; }
+      const minSel = Math.max(1, Number(q.minSelect) || 1);
+      if (otherOn && !otherTxt) {
+        errors[q.id] = 'Mohon isi kolom Lainnya.';
+        return;
+      }
       if (otherOn && otherTxt) arr.push('Lainnya: ' + otherTxt);
       finalAnswers[q.id] = arr;
-      if (q.required && !arr.length) errors[q.id] = 'Pilih minimal satu opsi.';
+      if (q.required && arr.length < minSel) {
+        errors[q.id] = `Pilih minimal ${minSel} opsi.`;
+      }
       return;
     }
     if (q.type === 'bootcamp_sessions') {
@@ -4049,6 +4057,11 @@ function renderQModalDynamicFields(type, data = {}) {
             <input type="checkbox" id="q-allow-other" ${data.allowOther ? 'checked' : ''} class="w-4 h-4 accent-navy-800" />
             Tambahkan opsi "Lainnya (silakan isi)"
           </label>
+          ${type === 'checkbox' ? `
+            <div class="pt-1">
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">Minimal kotak centang yang harus dipilih</label>
+              <input type="number" id="q-min-select" min="1" max="20" class="input-base text-xs min-h-[36px] max-w-[120px] font-bold" value="${Math.max(1, Number(data.minSelect) || 1)}" />
+            </div>` : ''}
           ${(type === 'radio' || type === 'dropdown') ? `
             <div>
               <label class="block text-[11px] font-bold text-gray-600 mb-1">Blokir & hentikan jika memilih opsi (opsional)</label>
@@ -4137,7 +4150,7 @@ function addQDraftOpt() {
   const sel = document.querySelector('#q-editor-form select[name="type"]');
   const ao = document.getElementById('q-allow-other');
   const bv = document.getElementById('q-block-val');
-  renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, blockIfValue: bv ? bv.value : '' });
+  const ms = document.getElementById('q-min-select'); renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, minSelect: ms ? Number(ms.value) : 1, blockIfValue: bv ? bv.value : '' });
 }
 
 function removeQDraftOpt(i) {
@@ -4146,7 +4159,7 @@ function removeQDraftOpt(i) {
   const sel = document.querySelector('#q-editor-form select[name="type"]');
   const ao = document.getElementById('q-allow-other');
   const bv = document.getElementById('q-block-val');
-  renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, blockIfValue: bv ? bv.value : '' });
+  const ms = document.getElementById('q-min-select'); renderQModalDynamicFields(sel ? sel.value : 'radio', { allowOther: ao ? ao.checked : false, minSelect: ms ? Number(ms.value) : 1, blockIfValue: bv ? bv.value : '' });
 }
 
 function updateQuestionModalType(newType) {
@@ -4296,6 +4309,8 @@ function saveQuestionModal(e, qId) {
     : [];
   const allowOtherEl = document.getElementById('q-allow-other');
   const allowOther = allowOtherEl ? !!allowOtherEl.checked : false;
+  const minSelEl = document.getElementById('q-min-select');
+  const minSelect = (type === 'checkbox' && minSelEl) ? Math.max(1, Number(minSelEl.value) || 1) : 1;
   const blockEl = document.getElementById('q-block-val');
   const blockVal = blockEl ? String(blockEl.value || '').trim() : '';
   const confirmEl = document.getElementById('q-confirm-text');
@@ -4316,6 +4331,7 @@ function saveQuestionModal(e, qId) {
     required: (type === 'description' || type === 'infaq_info' || type === 'payment_info') ? false : (fd.get('required') === 'on'),
     options: cleanOpts,
     allowOther,
+    minSelect,
     blockIfValue: blockVal,
     blockMessage: blockVal ? `Maaf pilihan "${blockVal}" belum memenuhi syarat kelas ini.` : '',
     confirmText: confirmText || 'Sudah',
