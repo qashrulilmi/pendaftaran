@@ -2863,6 +2863,20 @@ function renderAdminSubmissions(scopedFormId = null) {
     : (getFormById(effectiveFormId)?.title || effectiveFormId);
 
   return `
+    ${(() => {
+      if (!isScoped) return '';
+      const af = getFormById(scopedFormId);
+      if (!af) return '';
+      if (af.linkedSheetUrl) {
+        return `<div class="mb-4 bg-emerald-50 border border-emerald-200 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900">
+          <span><strong>GSheet Kelas Terhubung (Terpisah dari Backend):</strong> Setiap tambah, ubah status, dan hapus pendaftar otomatis terupdate real-time. Aman dibagikan ke tim.</span>
+          <a href="${esc(af.linkedSheetUrl)}" target="_blank" rel="noopener noreferrer" class="font-bold underline">Buka Spreadsheet →</a>
+        </div>`;
+      }
+      return `<div class="mb-4 bg-cream-50 border border-cream-200 rounded-md px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-700">
+        <span>Belum terhubung ke Google Sheet khusus kelas. Klik <strong>Hubungkan GSheet Baru</strong> agar tim dapat melihat respons secara real-time tanpa mengakses sheet backend.</span>
+      </div>`;
+    })()}
     <!-- KPI Row (Exact Scoped Summary Counts!) -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-5">
       <div class="bg-white rounded-lg p-4 border border-cream-200 shadow-xs">
@@ -2900,9 +2914,30 @@ function renderAdminSubmissions(scopedFormId = null) {
           <p class="text-xs text-gray-500">Menampilkan <strong>${formatNumber(filtered.length)}</strong> dari <strong>${formatNumber(totalCount)}</strong> pendaftar.</p>
         </div>
         <div class="flex flex-wrap gap-2">
+          ${(() => {
+            if (!isScoped) return '';
+            const af = getFormById(scopedFormId);
+            if (!af) return '';
+            if (af.linkedSheetUrl) {
+              return `
+                <a href="${esc(af.linkedSheetUrl)}" target="_blank" rel="noopener noreferrer"
+                   class="btn-tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold">
+                  <i data-lucide="external-link" class="w-4 h-4"></i> Buka GSheet Kelas
+                </a>
+                <button type="button" onclick="resyncLinkedFormSheet('${esc(af.id)}')"
+                  class="btn-tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white hover:bg-cream-100 border border-cream-200 text-navy-800 text-xs font-bold" title="Perbarui header kolom & seluruh baris di GSheet kelas">
+                  <i data-lucide="refresh-cw" class="w-4 h-4"></i> Sinkron Ulang
+                </button>`;
+            }
+            return `
+              <button type="button" onclick="createAndLinkFormSheet('${esc(af.id)}')"
+                class="btn-tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold">
+                <i data-lucide="link-2" class="w-4 h-4"></i> Hubungkan GSheet Baru
+              </button>`;
+          })()}
           <button type="button" onclick="exportNewGSheetAuto()"
-            class="btn-tap inline-flex items-center gap-2 px-4 py-2 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold">
-            <i data-lucide="sheet" class="w-4 h-4"></i> Ekspor ke GSheet Baru
+            class="btn-tap inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white hover:bg-cream-100 border border-cream-200 text-navy-800 text-xs sm:text-sm font-bold">
+            <i data-lucide="sheet" class="w-4 h-4"></i> Ekspor Sekali
           </button>
           <button type="button" onclick="exportAdminPdfLandscape()"
             class="btn-tap inline-flex items-center gap-2 px-4 py-2 rounded-md bg-navy-800 hover:bg-navy-700 text-white text-xs sm:text-sm font-bold">
@@ -3480,15 +3515,26 @@ function renderAdminFormEditor() {
           <div class="font-bold text-navy-800 text-sm">Jenis Kelas</div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             ${[
-              ['regular_paid', 'Reguler Berbayar', 'Dengan atau tanpa jadwal setoran via telepon WA'],
-              ['tematik_gratis', 'Tematik Gratis', 'Gratis, satu kali atau berkala'],
-              ['bootcamp', 'Bootcamp Gratis 2 Minggu', 'Jadwal & ustadzah berbeda setiap hari'],
+              ['regular_paid', 'Reguler', 'Dengan atau tanpa jadwal setoran via telepon WA'],
+              ['tematik_gratis', 'Tematik', 'Kelas tematik satu kali atau berkala'],
+              ['bootcamp', 'Bootcamp', 'Program intensif dengan jadwal harian'],
             ].map(([val, title, desc]) => `
               <button type="button" onclick="setClassType('${val}')"
                 class="btn-tap text-left p-3 rounded-md border ${(f.classType || 'regular_paid') === val ? 'border-navy-800 bg-navy-50' : 'border-cream-200 bg-white'}">
                 <div class="font-bold text-navy-800 text-xs">${title}</div>
                 <div class="text-[11px] text-gray-500 mt-0.5">${desc}</div>
               </button>`).join('')}
+          </div>
+          <div class="pt-2 border-t border-cream-200 flex flex-wrap items-center gap-2">
+            <span class="text-xs font-bold text-navy-800 mr-1">Biaya Kelas:</span>
+            <button type="button" onclick="updateFormField('isPaid', false, true)"
+              class="btn-tap px-3.5 py-1.5 rounded-md text-xs font-bold border ${!f.isPaid ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-navy-800 border-cream-200 hover:bg-cream-100'}">
+              Gratis
+            </button>
+            <button type="button" onclick="updateFormField('isPaid', true, true)"
+              class="btn-tap px-3.5 py-1.5 rounded-md text-xs font-bold border ${f.isPaid ? 'bg-navy-800 text-white border-navy-800' : 'bg-white text-navy-800 border-cream-200 hover:bg-cream-100'}">
+              Berbayar
+            </button>
           </div>
           ${(f.classType || 'regular_paid') === 'regular_paid' ? `
             <label class="inline-flex items-center gap-2 text-xs font-bold text-navy-800 pt-1 cursor-pointer">
@@ -4757,6 +4803,91 @@ function autoPullAllOnBoot() {
       .then(r => r.json())
       .then(data => applyPulledData_(data))
       .catch(() => {});
+  }
+}
+
+// =============================================================================
+// PER-FORM LINKED GOOGLE SHEET (TERPISAH DARI BACKEND, REAL-TIME)
+// =============================================================================
+async function createAndLinkFormSheet(formId) {
+  const f = getFormById(formId);
+  if (!f) return;
+  const subs = state.submissions.filter(s => s.formId === formId);
+  showToast('Membuat Google Sheet khusus untuk: ' + f.title, 'info');
+
+  const onResult = (res) => {
+    if (res && res.ok && res.linkedSheetUrl) {
+      f.linkedSheetId = res.linkedSheetId;
+      f.linkedSheetUrl = res.linkedSheetUrl;
+      saveState();
+      showToast('GSheet khusus berhasil dibuat & dihubungkan!');
+      window.open(res.linkedSheetUrl, '_blank', 'noopener,noreferrer');
+      render();
+    } else {
+      showToast((res && res.error) || 'Gagal membuat GSheet khusus.', 'error');
+    }
+  };
+
+  if (typeof google !== 'undefined' && google.script && google.script.run) {
+    google.script.run
+      .withSuccessHandler(onResult)
+      .withFailureHandler((err) => showToast('Error: ' + (err.message || err), 'error'))
+      .createLinkedFormSheetServer({ form: f, submissions: subs });
+    return;
+  }
+
+  const url = getApiUrl();
+  if (!url) {
+    showToast('URL Apps Script belum dikonfigurasi.', 'error');
+    return;
+  }
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'createLinkedFormSheet', form: f, submissions: subs }),
+    });
+    const data = await res.json();
+    onResult(data);
+  } catch (err) {
+    showToast('Gagal menghubungi Apps Script. Pastikan sudah re-deploy Versi baru.', 'error');
+  }
+}
+
+async function resyncLinkedFormSheet(formId) {
+  const f = getFormById(formId);
+  if (!f || !f.linkedSheetId) return;
+  const subs = state.submissions.filter(s => s.formId === formId);
+  showToast('Menyinkronkan ulang kolom & data ke GSheet kelas...', 'info');
+
+  const onResult = (res) => {
+    if (res && res.ok) {
+      showToast(`GSheet kelas disinkronkan (${res.count || subs.length} pendaftar).`);
+    } else {
+      showToast((res && res.error) || 'Gagal menyinkronkan ulang.', 'error');
+    }
+  };
+
+  if (typeof google !== 'undefined' && google.script && google.script.run) {
+    google.script.run
+      .withSuccessHandler(onResult)
+      .withFailureHandler((err) => showToast('Error: ' + (err.message || err), 'error'))
+      .resyncLinkedFormSheetServer({ form: f, submissions: subs });
+    return;
+  }
+
+  const url = getApiUrl();
+  if (!url) return;
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'resyncLinkedFormSheet', form: f, submissions: subs }),
+    });
+    const data = await res.json();
+    onResult(data);
+  } catch (err) {
+    showToast('Gagal menyinkronkan ulang: ' + (err.message || err), 'error');
   }
 }
 
