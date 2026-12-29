@@ -2186,6 +2186,7 @@ function toggleAllowBootcampSessions(checked) {
 function publishActiveForm(val) {
   const f = getFormById(ui.editingFormId);
   if (!f) return;
+  captureEditorFieldsIntoForm(f);
   ensureOfficialQuestion(f);
   f.published = !!val;
   saveState();
@@ -2193,9 +2194,35 @@ function publishActiveForm(val) {
   render();
 }
 
+function updateFormFieldSilent(key, val) {
+  const f = getFormById(ui.editingFormId);
+  if (!f) return;
+  f[key] = val;
+  saveState();
+}
+
+function updateFormListField(key, rawText, silent = false) {
+  const f = getFormById(ui.editingFormId);
+  if (!f) return;
+  f[key] = String(rawText || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  saveState();
+  if (!silent) showToast('Perubahan tersimpan.');
+}
+
+function captureEditorFieldsIntoForm(f) {
+  if (!f) return;
+  const syl = document.getElementById('ed-syllabus');
+  if (syl) f.syllabus = syl.value;
+  const trm = document.getElementById('ed-terms');
+  if (trm) f.terms = trm.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  const ben = document.getElementById('ed-benefits');
+  if (ben) f.benefits = ben.value.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+}
+
 function saveActiveFormExplicit() {
   const f = getFormById(ui.editingFormId);
   if (!f) return;
+  captureEditorFieldsIntoForm(f);
   ensureOfficialQuestion(f);
   saveState();
   showToast('Formulir berhasil disimpan.');
@@ -3759,17 +3786,17 @@ function renderAdminFormEditor() {
 
         <div>
           <label class="block text-xs font-bold text-navy-800 mb-1">Silabus Pembelajaran</label>
-          <textarea rows="5" class="input-base font-sans text-sm" onchange="updateFormField('syllabus', this.value)">${esc(f.syllabus || '')}</textarea>
+          <textarea id="ed-syllabus" rows="5" class="input-base font-sans text-sm" oninput="updateFormFieldSilent('syllabus', this.value)" onchange="updateFormField('syllabus', this.value)">${esc(f.syllabus || '')}</textarea>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="block text-xs font-bold text-navy-800 mb-1">Syarat & Ketentuan (1 baris per poin)</label>
-            <textarea rows="4" class="input-base text-sm" onchange="updateFormField('terms', this.value.split('\n').map(s=>s.trim()).filter(Boolean))">${esc((f.terms || []).join('\n'))}</textarea>
+            <textarea id="ed-terms" rows="4" class="input-base text-sm" oninput="updateFormListField('terms', this.value, true)" onchange="updateFormListField('terms', this.value, false)">${esc((f.terms || []).join('\n'))}</textarea>
           </div>
           <div>
             <label class="block text-xs font-bold text-navy-800 mb-1">Benefit Program (1 baris per poin)</label>
-            <textarea rows="4" class="input-base text-sm" onchange="updateFormField('benefits', this.value.split('\n').map(s=>s.trim()).filter(Boolean))">${esc((f.benefits || []).join('\n'))}</textarea>
+            <textarea id="ed-benefits" rows="4" class="input-base text-sm" oninput="updateFormListField('benefits', this.value, true)" onchange="updateFormListField('benefits', this.value, false)">${esc((f.benefits || []).join('\n'))}</textarea>
           </div>
         </div>
       </div>`;
