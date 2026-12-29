@@ -1407,11 +1407,21 @@ function validateFormPage(form, pageNum) {
       if (q.required && (!sv.day || !sv.time)) errors[q.id] = 'Mohon pilih hari dan jam jadwal setoran.';
       return;
     }
+    if (q.type === 'checkbox') {
+      const arr = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
+      if (q.required && arr.length === 0) errors[q.id] = 'Pilih minimal satu opsi.';
+      return;
+    }
     if (q.type === 'domicile') {
       const d = ui.formValues[q.id] || {};
       if (q.required && (!d.country || !d.province || !d.city)) {
         errors[q.id] = 'Mohon lengkapi negara, provinsi, dan kabupaten/kota domisili.';
       }
+      return;
+    }
+    if (q.type === 'checkbox') {
+      finalAnswers[q.id] = Array.isArray(ui.formValues[q.id]) ? ui.formValues[q.id] : [];
+      if (q.required && !finalAnswers[q.id].length) errors[q.id] = 'Pilih minimal satu opsi.';
       return;
     }
     if (q.type === 'bootcamp_sessions') {
@@ -1916,6 +1926,50 @@ function renderQuestionCard(form, q, idx) {
         }).join('')}
       </div>`;
     }
+  } else if (q.type === 'checkbox') {
+    const selected = Array.isArray(val) ? val : [];
+    inputHtml = `<div class="space-y-2">
+      ${(q.options || []).map((opt, oi) => {
+        const checked = selected.includes(opt);
+        return `
+          <label class="choice-card ${checked ? 'selected' : ''}">
+            <input type="checkbox" ${checked ? 'checked' : ''} onchange="toggleMultiCheckbox('${esc(q.id)}', ${oi}, this.checked)" />
+            <span class="text-sm sm:text-[15px] font-medium text-navy-800">${esc(opt)}</span>
+          </label>`;
+      }).join('')}
+    </div>`;
+  } else if (q.type === 'linear_scale') {
+    const minS = Number.isFinite(Number(q.scaleMin)) ? Number(q.scaleMin) : 1;
+    const maxS = Number.isFinite(Number(q.scaleMax)) ? Number(q.scaleMax) : 5;
+    const nums = [];
+    for (let k = minS; k <= maxS; k++) nums.push(String(k));
+    inputHtml = `
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center gap-2">
+          ${nums.map(n => `
+            <button type="button" onclick="setFormVal('${esc(q.id)}', '${n}', true)"
+              class="btn-tap w-10 h-10 rounded-md border font-bold text-sm ${String(val) === n ? 'bg-navy-800 text-white border-navy-800' : 'bg-white text-navy-800 border-cream-200 hover:border-navy-700'}">
+              ${n}
+            </button>`).join('')}
+        </div>
+        ${(q.scaleLeft || q.scaleRight) ? `
+          <div class="flex justify-between text-[11px] text-gray-500 max-w-md">
+            <span>${esc(q.scaleLeft || '')}</span>
+            <span>${esc(q.scaleRight || '')}</span>
+          </div>` : ''}
+      </div>`;
+  } else if (q.type === 'time24') {
+    const [th, tm] = String(val || '09:00').split(':');
+    inputHtml = `
+      <div class="flex items-center gap-2 max-w-[200px]">
+        <select class="input-base text-sm px-2.5" onchange="setTime24Val('${esc(q.id)}', 'h', this.value)">
+          ${HOURS_LIST.map(h => `<option value="${h}" ${h === th ? 'selected' : ''}>${h}</option>`).join('')}
+        </select>
+        <span class="font-bold text-navy-800">:</span>
+        <select class="input-base text-sm px-2.5" onchange="setTime24Val('${esc(q.id)}', 'm', this.value)">
+          ${MINUTES_LIST.map(m => `<option value="${m}" ${m === tm ? 'selected' : ''}>${m}</option>`).join('')}
+        </select>
+      </div>`;
   } else if (q.type === 'day') {
     inputHtml = `<select class="input-base max-w-xs" onchange="setFormVal('${esc(q.id)}', this.value)">
       <option value="">-- Pilih Hari --</option>
@@ -1963,6 +2017,30 @@ function handleSetoranChange(qId, field, value) {
   if (ui.formErrors[qId]) delete ui.formErrors[qId];
   const preview = document.querySelector(`#qcard-${qId} strong`);
   if (preview) preview.textContent = `${cur.day}, ${cur.time} ${cur.zone || 'WIB'}`;
+}
+
+function toggleMultiCheckbox(qId, optIdx, checked) {
+  const f = getFormById(ui.activeFormId);
+  const q = f ? f.questions.find(x => x.id === qId) : null;
+  if (!q || !q.options || q.options[optIdx] === undefined) return;
+  const label = q.options[optIdx];
+  let arr = Array.isArray(ui.formValues[qId]) ? [...ui.formValues[qId]] : [];
+  if (checked && !arr.includes(label)) arr.push(label);
+  if (!checked) arr = arr.filter(x => x !== label);
+  ui.formValues[qId] = arr;
+  if (ui.formErrors[qId]) delete ui.formErrors[qId];
+  const card = document.getElementById('qcard-' + qId);
+  if (card) {
+    const labels = card.querySelectorAll('.choice-card');
+    if (labels[optIdx]) labels[optIdx].classList.toggle('selected', checked);
+  }
+}
+
+function setTime24Val(qId, part, v) {
+  const cur = String(ui.formValues[qId] || '09:00');
+  const [hh, mm] = cur.split(':');
+  ui.formValues[qId] = part === 'h' ? `${v}:${mm || '00'}` : `${hh || '09'}:${v}`;
+  if (ui.formErrors[qId]) delete ui.formErrors[qId];
 }
 
 function toggleBootcampPick(qId, label, checked) {
@@ -3787,23 +3865,142 @@ function deleteQuestion(qId) {
   render();
 }
 
+let _qDraftOpts = [];
+
+function renderQModalDynamicFields(type, data = {}) {
+  const box = document.getElementById('q-dynamic-fields');
+  if (!box) return;
+  if (type === 'radio' || type === 'checkbox' || type === 'dropdown') {
+    if (!Array.isArray(_qDraftOpts) || _qDraftOpts.length === 0) _qDraftOpts = ['Opsi 1', 'Opsi 2'];
+    const labelType = type === 'radio' ? 'Pilihan Ganda' : (type === 'checkbox' ? 'Kotak Centang (Multi-Pilih)' : 'Dropdown');
+    box.innerHTML = `
+      <div class="bg-cream-50 p-3.5 rounded-md border border-cream-200 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-bold text-navy-800">Daftar Opsi — ${labelType}</span>
+          <button type="button" onclick="addQDraftOpt()" class="btn-tap text-xs font-bold text-navy-800 bg-white border border-cream-200 hover:bg-cream-100 px-2.5 py-1 rounded">
+            + Tambah Opsi
+          </button>
+        </div>
+        <div class="space-y-2">
+          ${_qDraftOpts.map((opt, i) => `
+            <div class="flex items-center gap-2">
+              <span class="text-gray-400 text-xs w-5 text-center">${type === 'radio' ? '○' : (type === 'checkbox' ? '☐' : (i + 1) + '.')}</span>
+              <input type="text" class="input-base text-xs min-h-[36px] py-1.5 flex-1" value="${esc(opt)}"
+                placeholder="Tulis opsi ${i + 1}..."
+                oninput="_qDraftOpts[${i}]=this.value" />
+              <button type="button" onclick="removeQDraftOpt(${i})" ${_qDraftOpts.length <= 1 ? 'disabled' : ''}
+                class="btn-tap p-1.5 rounded bg-rose-50 hover:bg-rose-100 text-rose-600 disabled:opacity-30" title="Hapus opsi">
+                ×
+              </button>
+            </div>`).join('')}
+        </div>
+        ${(type === 'radio' || type === 'dropdown') ? `
+          <div class="pt-2 border-t border-cream-200">
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">Blokir & hentikan jika memilih opsi (opsional)</label>
+            <input type="text" id="q-block-val" class="input-base text-xs min-h-[36px]" value="${esc(data.blockIfValue || '')}" placeholder="Contoh: Ikhwan" />
+          </div>` : ''}
+      </div>`;
+  } else if (type === 'confirm') {
+    box.innerHTML = `
+      <div class="bg-cream-50 p-3.5 rounded-md border border-cream-200">
+        <label class="block text-xs font-bold text-navy-800 mb-1">Teks di Samping Kotak Centang</label>
+        <input type="text" id="q-confirm-text" class="input-base text-xs min-h-[38px]" value="${esc(data.confirmText || 'Sudah')}" placeholder="Contoh: Sudah, saya memahami dan setuju" />
+      </div>`;
+  } else if (type === 'linear_scale') {
+    box.innerHTML = `
+      <div class="bg-cream-50 p-3.5 rounded-md border border-cream-200 space-y-2.5">
+        <div class="text-xs font-bold text-navy-800">Pengaturan Skala Linier</div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">Dari</label>
+            <select id="q-scale-min" class="input-base text-xs min-h-[36px]">
+              <option value="0" ${Number(data.scaleMin) === 0 ? 'selected' : ''}>0</option>
+              <option value="1" ${Number(data.scaleMin) !== 0 ? 'selected' : ''}>1</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">Sampai</label>
+            <select id="q-scale-max" class="input-base text-xs min-h-[36px]">
+              ${[3,4,5,6,7,8,9,10].map(n => `<option value="${n}" ${(Number(data.scaleMax) || 5) === n ? 'selected' : ''}>${n}</option>`).join('')}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">Label Kiri (Opsional)</label>
+            <input type="text" id="q-scale-left" class="input-base text-xs min-h-[36px]" value="${esc(data.scaleLeft || '')}" placeholder="Contoh: Sangat kurang" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">Label Kanan (Opsional)</label>
+            <input type="text" id="q-scale-right" class="input-base text-xs min-h-[36px]" value="${esc(data.scaleRight || '')}" placeholder="Contoh: Sangat baik" />
+          </div>
+        </div>
+      </div>`;
+  } else if (type === 'number') {
+    box.innerHTML = `
+      <div class="bg-cream-50 p-3.5 rounded-md border border-cream-200 grid grid-cols-2 gap-2.5">
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1">Minimal Angka (Opsional)</label>
+          <input type="number" id="q-num-min" class="input-base text-xs min-h-[36px]" value="${esc(data.min ?? '')}" placeholder="Contoh: 15" />
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1">Maksimal Angka (Opsional)</label>
+          <input type="number" id="q-num-max" class="input-base text-xs min-h-[36px]" value="${esc(data.max ?? '')}" placeholder="Contoh: 100" />
+        </div>
+      </div>`;
+  } else {
+    const previews = {
+      text: 'Pendaftar mengisi jawaban teks singkat satu baris.',
+      textarea: 'Pendaftar mengisi jawaban panjang beberapa baris (paragraf).',
+      date: 'Pendaftar memilih tanggal menggunakan kalender.',
+      time24: 'Pendaftar memilih jam menggunakan dropdown format 24 jam.',
+      day: 'Pendaftar memilih hari (Senin–Ahad) dari dropdown.',
+      phone: 'Pendaftar memilih kode negara dan mengisi nomor WhatsApp.',
+      domicile: 'Pendaftar memilih Negara, Provinsi, dan Kabupaten/Kota secara otomatis.',
+      setoran_schedule: 'Pendaftar memilih Hari dan Jam 24h untuk janjian setoran telepon WA.',
+      bootcamp_sessions: 'Pendaftar mencentang sesi Bootcamp dari jadwal harian kelas ini.',
+      payment_info: 'Menampilkan nomor rekening resmi dan format chat pembayaran otomatis.',
+    };
+    box.innerHTML = `<div class="bg-cream-50 p-3 rounded-md border border-cream-200 text-xs text-gray-600">${previews[type] || 'Tampilan input otomatis menyesuaikan jenis pertanyaan.'}</div>`;
+  }
+}
+
+function addQDraftOpt() {
+  _qDraftOpts.push('Opsi ' + (_qDraftOpts.length + 1));
+  const sel = document.querySelector('#q-editor-form select[name="type"]');
+  renderQModalDynamicFields(sel ? sel.value : 'radio', {});
+}
+
+function removeQDraftOpt(i) {
+  if (_qDraftOpts.length <= 1) return;
+  _qDraftOpts.splice(i, 1);
+  const sel = document.querySelector('#q-editor-form select[name="type"]');
+  renderQModalDynamicFields(sel ? sel.value : 'radio', {});
+}
+
+function updateQuestionModalType(newType) {
+  if ((newType === 'radio' || newType === 'checkbox' || newType === 'dropdown') && (!_qDraftOpts || !_qDraftOpts.length)) {
+    _qDraftOpts = ['Opsi 1', 'Opsi 2'];
+  }
+  renderQModalDynamicFields(newType, {});
+}
+
 function openQuestionModal(qId) {
   const f = getFormById(ui.editingFormId);
   if (!f) return;
   const existing = qId ? f.questions.find(q => q.id === qId) : null;
-  const q = existing || { id: '', type: 'text', label: '', hint: '', required: true, options: [], confirmText: 'Sudah' };
+  const q = existing || { id: '', page: 1, type: 'text', label: '', hint: '', required: true, options: ['Opsi 1', 'Opsi 2'], confirmText: 'Sudah', scaleMin: 1, scaleMax: 5, scaleLeft: '', scaleRight: '' };
+  _qDraftOpts = Array.isArray(q.options) && q.options.length ? [...q.options] : ['Opsi 1', 'Opsi 2'];
 
   openModal(`
     <div class="p-5 bg-navy-800 text-white flex items-center justify-between">
       <div class="font-bold">${existing ? 'Edit Pertanyaan' : 'Tambah Pertanyaan Baru'}</div>
-      <button type="button" onclick="closeModal()" class="p-1 rounded-lg hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
+      <button type="button" onclick="closeModal()" class="p-1 rounded-md hover:bg-white/10"><i data-lucide="x" class="w-5 h-5"></i></button>
     </div>
     <form id="q-editor-form" onsubmit="saveQuestionModal(event, '${esc(qId || '')}')" class="p-5 space-y-3.5 overflow-y-auto text-sm">
       ${!existing ? `
         <div class="bg-cream-50 p-3 rounded-md border border-cream-200">
-          <label class="block text-[11px] font-bold text-navy-800 mb-1.5">Template Pertanyaan Cepat</label>
+          <label class="block text-[11px] font-bold text-navy-800 mb-1.5">Template Pertanyaan Cepat (Opsional)</label>
           <select class="input-base text-xs min-h-[38px]" onchange="applyQuestionTemplate(this.value)">
-            <option value="">-- Pilih template (opsional) --</option>
+            <option value="">-- Mulai Kosongan / Pilih Template --</option>
             <option value="gender">Penyaring Ikhwan / Akhwat</option>
             <option value="name">Nama Lengkap</option>
             <option value="age">Umur (Angka)</option>
@@ -3817,77 +4014,76 @@ function openQuestionModal(qId) {
             <option value="official">Sudah Menyimpan No. Official</option>
           </select>
         </div>` : ''}
-      <div>
-        <div class="grid grid-cols-3 gap-3 mb-3">
-          <div class="col-span-2">
-            <label class="block text-xs font-bold text-navy-800 mb-1">Tipe Pertanyaan</label>
-            <select name="type" class="input-base text-sm">
-          ${[
-            ['text', 'Teks Pendek'],
-            ['textarea', 'Paragraf / Teks Panjang'],
-            ['number', 'Angka (format numerik)'],
-            ['phone', 'Nomor WhatsApp (+Kode Negara)'],
-            ['domicile', 'Domisili Otomatis (Negara/Prov/Kota)'],
-            ['setoran_schedule', 'Jadwal Setoran (Hari + Jam 24h Telp WA)'],
-            ['bootcamp_sessions', 'Pilihan Sesi Bootcamp (Multi-Pilih)'],
-            ['radio', 'Pilihan Ganda (Radio)'],
-            ['dropdown', 'Dropdown'],
-            ['confirm', 'Centang Konfirmasi'],
-            ['date', 'Tanggal (Kalender)'],
-            ['day', 'Hari (Dropdown)'],
-            ['payment_info', 'Blok Info Rekening Pembayaran'],
-          ].map(([v, l]) => `<option value="${v}" ${q.type === v ? 'selected' : ''}>${l}</option>`).join('')}
-            </select>
-          </div>
-          <div>
-            <label class="block text-xs font-bold text-navy-800 mb-1">Halaman Ke-</label>
-            <input type="number" name="page" min="1" max="10" class="input-base text-sm font-bold text-center" value="${Number(q.page) || 1}" />
-          </div>
+
+      <div class="grid grid-cols-3 gap-3">
+        <div class="col-span-2">
+          <label class="block text-xs font-bold text-navy-800 mb-1">Jenis Pertanyaan</label>
+          <select name="type" class="input-base text-sm" onchange="updateQuestionModalType(this.value)">
+            ${[
+              ['text', 'Jawaban Singkat'],
+              ['textarea', 'Paragraf'],
+              ['radio', 'Pilihan Ganda'],
+              ['checkbox', 'Kotak Centang (Multi-Pilih)'],
+              ['dropdown', 'Dropdown'],
+              ['linear_scale', 'Skala Linier (1–5 / 1–10)'],
+              ['date', 'Tanggal (Kalender)'],
+              ['time24', 'Waktu (Jam 24h)'],
+              ['day', 'Hari (Dropdown)'],
+              ['number', 'Angka'],
+              ['phone', 'Nomor WhatsApp (+Kode Negara)'],
+              ['domicile', 'Domisili Otomatis (Negara/Prov/Kota)'],
+              ['confirm', 'Centang Tunggal Konfirmasi'],
+              ['setoran_schedule', 'Jadwal Setoran (Hari + Jam 24h Telp WA)'],
+              ['bootcamp_sessions', 'Pilihan Sesi Bootcamp (Multi-Pilih)'],
+              ['payment_info', 'Blok Info Rekening Pembayaran'],
+            ].map(([v, l]) => `<option value="${v}" ${q.type === v ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-navy-800 mb-1">Halaman Ke-</label>
+          <input type="number" name="page" min="1" max="10" class="input-base text-sm font-bold text-center" value="${Number(q.page) || 1}" />
         </div>
       </div>
+
       <div>
         <label class="block text-xs font-bold text-navy-800 mb-1">Teks Pertanyaan</label>
-        <input type="text" name="label" required class="input-base" value="${esc(q.label)}" placeholder="Contoh: Nama Lengkap" />
+        <input type="text" name="label" required class="input-base" value="${esc(q.label)}" placeholder="Tulis pertanyaan Anda..." />
       </div>
       <div>
-        <label class="block text-xs font-bold text-navy-800 mb-1">Petunjuk Pengisian</label>
+        <label class="block text-xs font-bold text-navy-800 mb-1">Deskripsi / Petunjuk Pengisian (Opsional)</label>
         <input type="text" name="hint" class="input-base" value="${esc(q.hint || '')}" placeholder="Muncul di bawah label pertanyaan" />
       </div>
-      <div>
-        <label class="block text-xs font-bold text-navy-800 mb-1">Opsi Jawaban (untuk Pilihan Ganda / Dropdown — 1 baris per opsi)</label>
-        <textarea name="options" rows="3" class="input-base text-sm" placeholder="Opsi 1&#10;Opsi 2">${esc((q.options || []).join('\n'))}</textarea>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <label class="flex items-center gap-2 font-semibold text-navy-800 bg-cream-50 p-3 rounded-md border border-cream-200 cursor-pointer">
-          <input type="checkbox" name="required" ${q.required ? 'checked' : ''} class="w-4 h-4 accent-navy-800" /> Wajib diisi
-        </label>
-        <div>
-          <label class="block text-[11px] font-bold text-gray-500 mb-0.5">Blokir jika pilih opsi (opsional)</label>
-          <input type="text" name="blockIfValue" class="input-base text-xs min-h-[38px]" value="${esc(q.blockIfValue || '')}" placeholder="Contoh: Ikhwan" />
-        </div>
-      </div>
+
+      <!-- Kotak Jawaban Dinamis Sesuai Jenis Pertanyaan -->
+      <div id="q-dynamic-fields"></div>
+
+      <label class="inline-flex items-center gap-2 font-semibold text-navy-800 bg-cream-50 px-3 py-2.5 rounded-md border border-cream-200 cursor-pointer">
+        <input type="checkbox" name="required" ${q.required ? 'checked' : ''} class="w-4 h-4 accent-navy-800" /> Wajib diisi
+      </label>
+
       <div class="flex justify-end gap-2 pt-2">
         <button type="button" onclick="closeModal()" class="btn-tap px-4 py-2.5 rounded-md bg-cream-100 text-navy-800 font-semibold">Batal</button>
         <button type="submit" class="btn-tap px-5 py-2.5 rounded-md bg-navy-800 hover:bg-navy-700 text-white font-bold">Simpan</button>
       </div>
     </form>`, 'max-w-lg');
+  renderQModalDynamicFields(q.type, q);
 }
 
 function applyQuestionTemplate(key) {
   const form = document.getElementById('q-editor-form');
   if (!form || !key) return;
   const map = {
-    gender: { type: 'radio', page: 1, label: 'Apakah anda seorang ikhwan atau akhwat?', hint: 'Kelas ini dikhususkan untuk Akhwat.', options: 'Ikhwan\nAkhwat', block: 'Ikhwan' },
-    name: { type: 'text', page: 2, label: 'Nama Lengkap', hint: 'Isi dengan huruf kapital setiap awal kata.', options: '', block: '' },
-    age: { type: 'number', page: 2, label: 'Umur', hint: 'Isi hanya dengan angka.', options: '', block: '' },
-    phone: { type: 'phone', page: 2, label: 'Nomor WhatsApp', hint: 'Pilih kode negara lalu isi nomor aktif.', options: '', block: '' },
-    domicile: { type: 'domicile', page: 2, label: 'Domisili (Negara, Provinsi, Kabupaten/Kota)', hint: 'Pilih negara lalu lengkapi wilayah.', options: '', block: '' },
-    setoran: { type: 'setoran_schedule', page: 2, label: 'Jadwal Setoran via Telepon WhatsApp', hint: 'Pilih hari dan jam (24 jam) yang diinginkan.', options: '', block: '' },
-    bootcamp_pick: { type: 'bootcamp_sessions', page: 2, label: 'Pilih Sesi / Kelas Bootcamp yang Ingin Diikuti', hint: 'Centang satu atau lebih sesi yang direncanakan.', options: '', block: '' },
-    source: { type: 'radio', page: 2, label: 'Darimana mendapatkan informasi program ini?', hint: 'Pilih sumber informasi utama.', options: 'WhatsApp\nInstagram\nTeman', block: '' },
-    nominal: { type: 'radio', page: 2, label: 'Pilihan Nominal Investasi (SPP/bulan)', hint: 'Pilih nominal sesuai kelapangan rezeki.', options: 'Rp 100.000/bulan\nRp 130.000/bulan\nRp 150.000/bulan', block: '' },
-    payment: { type: 'payment_info', page: 3, label: 'Instruksi Pembayaran & Konfirmasi Bukti Transfer', hint: 'Transfer lalu kirim bukti pembayaran melalui WhatsApp.', options: '', block: '' },
-    official: { type: 'confirm', page: 4, label: 'Sudah menyimpan nomor Official Qashrul Ilmi?', hint: 'Wajib menyimpan nomor resmi agar tidak terlewat info kelas.', options: '', block: '' },
+    gender: { type: 'radio', page: 1, label: 'Apakah anda seorang ikhwan atau akhwat?', hint: 'Kelas ini dikhususkan untuk Akhwat.', options: ['Ikhwan', 'Akhwat'], blockIfValue: 'Ikhwan' },
+    name: { type: 'text', page: 2, label: 'Nama Lengkap', hint: 'Isi dengan huruf kapital setiap awal kata.', options: [] },
+    age: { type: 'number', page: 2, label: 'Umur', hint: 'Isi hanya dengan angka.', options: [] },
+    phone: { type: 'phone', page: 2, label: 'Nomor WhatsApp', hint: 'Pilih kode negara lalu isi nomor aktif.', options: [] },
+    domicile: { type: 'domicile', page: 2, label: 'Domisili (Negara, Provinsi, Kabupaten/Kota)', hint: 'Pilih negara lalu lengkapi wilayah.', options: [] },
+    setoran: { type: 'setoran_schedule', page: 2, label: 'Jadwal Setoran via Telepon WhatsApp', hint: 'Pilih hari dan jam (24 jam) yang diinginkan.', options: [] },
+    bootcamp_pick: { type: 'bootcamp_sessions', page: 2, label: 'Pilih Sesi / Kelas Bootcamp yang Ingin Diikuti', hint: 'Centang satu atau lebih sesi yang direncanakan.', options: [] },
+    source: { type: 'radio', page: 2, label: 'Darimana mendapatkan informasi program ini?', hint: 'Pilih sumber informasi utama.', options: ['WhatsApp', 'Instagram', 'Teman'] },
+    nominal: { type: 'radio', page: 2, label: 'Pilihan Nominal Investasi (SPP/bulan)', hint: 'Pilih nominal sesuai kelapangan rezeki.', options: ['Rp 100.000/bulan', 'Rp 130.000/bulan', 'Rp 150.000/bulan'] },
+    payment: { type: 'payment_info', page: 3, label: 'Instruksi Pembayaran & Konfirmasi Bukti Transfer', hint: 'Transfer lalu kirim bukti pembayaran melalui WhatsApp.', options: [] },
+    official: { type: 'confirm', page: 4, label: 'Sudah menyimpan nomor Official Qashrul Ilmi?', hint: 'Wajib menyimpan nomor resmi agar tidak terlewat info kelas.', confirmText: 'Sudah menyimpan nomor Official Qashrul Ilmi', options: [] },
   };
   const t = map[key];
   if (!t) return;
@@ -3895,8 +4091,8 @@ function applyQuestionTemplate(key) {
   form.elements['page'].value = t.page;
   form.elements['label'].value = t.label;
   form.elements['hint'].value = t.hint;
-  form.elements['options'].value = t.options;
-  form.elements['blockIfValue'].value = t.block;
+  _qDraftOpts = Array.isArray(t.options) && t.options.length ? [...t.options] : ['Opsi 1', 'Opsi 2'];
+  renderQModalDynamicFields(t.type, t);
   if (key === 'payment') {
     const f = getFormById(ui.editingFormId);
     if (f && (!Array.isArray(f.paymentAccounts) || f.paymentAccounts.length === 0)) {
@@ -3915,20 +4111,38 @@ function saveQuestionModal(e, qId) {
   const f = getFormById(ui.editingFormId);
   if (!f) return;
   const fd = new FormData(e.target);
-  const opts = String(fd.get('options') || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const type = String(fd.get('type') || 'text');
+  const cleanOpts = (type === 'radio' || type === 'checkbox' || type === 'dropdown')
+    ? _qDraftOpts.map(s => String(s || '').trim()).filter(Boolean)
+    : [];
+  const blockEl = document.getElementById('q-block-val');
+  const blockVal = blockEl ? String(blockEl.value || '').trim() : '';
+  const confirmEl = document.getElementById('q-confirm-text');
+  const confirmText = confirmEl ? String(confirmEl.value || '').trim() : 'Sudah';
+  const sMinEl = document.getElementById('q-scale-min');
+  const sMaxEl = document.getElementById('q-scale-max');
+  const sLeftEl = document.getElementById('q-scale-left');
+  const sRightEl = document.getElementById('q-scale-right');
+  const nMinEl = document.getElementById('q-num-min');
+  const nMaxEl = document.getElementById('q-num-max');
+
   const updated = {
     id: qId || uid('q'),
     page: Math.max(1, Number(fd.get('page')) || 1),
-    type: fd.get('type'),
+    type,
     label: String(fd.get('label') || '').trim(),
     hint: String(fd.get('hint') || '').trim(),
     required: fd.get('required') === 'on',
-    options: opts,
-    blockIfValue: String(fd.get('blockIfValue') || '').trim(),
-    blockMessage: String(fd.get('blockIfValue') || '').trim()
-      ? `Maaf pilihan "${String(fd.get('blockIfValue')).trim()}" belum memenuhi syarat kelas ini.`
-      : '',
-    confirmText: 'Sudah',
+    options: cleanOpts,
+    blockIfValue: blockVal,
+    blockMessage: blockVal ? `Maaf pilihan "${blockVal}" belum memenuhi syarat kelas ini.` : '',
+    confirmText: confirmText || 'Sudah',
+    scaleMin: sMinEl ? Number(sMinEl.value) : 1,
+    scaleMax: sMaxEl ? Number(sMaxEl.value) : 5,
+    scaleLeft: sLeftEl ? sLeftEl.value.trim() : '',
+    scaleRight: sRightEl ? sRightEl.value.trim() : '',
+    min: nMinEl && nMinEl.value !== '' ? Number(nMinEl.value) : undefined,
+    max: nMaxEl && nMaxEl.value !== '' ? Number(nMaxEl.value) : undefined,
   };
   if (qId) {
     const i = f.questions.findIndex(q => q.id === qId);
