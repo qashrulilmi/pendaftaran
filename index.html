@@ -888,7 +888,8 @@ const ui = {
   adminUnlocked: false,
   pinInput: '',
   pinError: '',
-  adminTab: 'forms', // 'submissions' | 'forms' | 'editor' | 'settings'
+  adminTab: 'forms',
+  adminFormsView: 'active', // 'submissions' | 'forms' | 'editor' | 'settings'
   adminFormFilter: 'ALL',
   adminStatusFilter: 'ALL',
   adminSearch: '',
@@ -952,7 +953,7 @@ function buildWaLink(num, message = '') {
 }
 
 function isFormOpen(form) {
-  if (!form) return false;
+  if (!form || form.archived) return false;
   if (form.statusMode === 'open') return true;
   if (form.statusMode === 'closed') return false;
   if (!form.endDate) return true;
@@ -1229,7 +1230,7 @@ function renderPublicFooter() {
 // HOME VIEW: DAFTAR FORMULIR YANG SEDANG DIBUKA
 // =============================================================================
 function renderHomeList() {
-  const forms = state.forms.filter(f => f.published !== false);
+  const forms = state.forms.filter(f => f.published !== false && !f.archived);
   const openCount = forms.filter(isFormOpen).length;
   return `
     <main class="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-7 sm:py-10">
@@ -2185,6 +2186,7 @@ function publishActiveForm(val) {
   captureEditorFieldsIntoForm(f);
   ensureOfficialQuestion(f);
   f.published = !!val;
+  if (val) f.archived = false;
   saveState();
   showToast(val ? 'Formulir dipublikasikan & tampil di halaman pendaftar!' : 'Formulir dikembalikan ke Draft.');
   render();
@@ -3241,6 +3243,11 @@ function confirmDeleteSub(id) {
 // ADMIN TAB 2: FORMULIR KELAS (LIST + BUAT BARU + BUKA/TUTUP CEPAT)
 // -----------------------------------------------------------------------------
 function renderAdminFormsList() {
+  const activeForms = state.forms.filter(f => !f.archived);
+  const archivedForms = state.forms.filter(f => !!f.archived);
+  const showingArchived = ui.adminFormsView === 'archived';
+  const visibleForms = showingArchived ? archivedForms : activeForms;
+
   return `
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
       <div>
@@ -3263,8 +3270,24 @@ function renderAdminFormsList() {
       </div>
     </div>
 
+    <div class="flex items-center gap-2 mb-4 border-b border-cream-200">
+      <button type="button" onclick="ui.adminFormsView='active'; render();"
+        class="btn-tap px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 ${!showingArchived ? 'border-navy-800 text-navy-800' : 'border-transparent text-gray-500 hover:text-navy-800'}">
+        Formulir Aktif (${activeForms.length})
+      </button>
+      <button type="button" onclick="ui.adminFormsView='archived'; render();"
+        class="btn-tap inline-flex items-center gap-1.5 px-4 py-2.5 text-xs sm:text-sm font-bold border-b-2 ${showingArchived ? 'border-navy-800 text-navy-800' : 'border-transparent text-gray-500 hover:text-navy-800'}">
+        <i data-lucide="archive" class="w-3.5 h-3.5"></i> Arsip (${archivedForms.length})
+      </button>
+    </div>
+
+    ${visibleForms.length === 0 ? `
+      <div class="bg-white rounded-lg border border-cream-200 p-10 text-center text-sm text-gray-500">
+        ${showingArchived ? 'Belum ada formulir yang diarsipkan.' : 'Belum ada formulir aktif. Gunakan tombol <strong>+ Reguler</strong>, <strong>+ Tematik</strong>, atau <strong>+ Bootcamp</strong> di atas.'}
+      </div>
+    ` : `
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      ${state.forms.map(f => {
+      ${visibleForms.map(f => {
         const open = isFormOpen(f);
         const subCount = state.submissions.filter(s => s.formId === f.id).length;
         return `
@@ -3272,9 +3295,10 @@ function renderAdminFormsList() {
             <div class="flex items-start justify-between gap-3">
               <div>
                 <div class="flex flex-wrap items-center gap-2 mb-2">
+                  ${f.archived ? `<span class="px-2 py-0.5 rounded text-[11px] font-bold bg-gray-700 text-white">ARSIP</span>` : `
                   <span class="px-2 py-0.5 rounded text-[11px] font-bold ${f.published !== false ? 'bg-navy-800 text-white' : 'bg-amber-100 text-amber-800'}">
                     ${f.published !== false ? 'PUBLISHED' : 'DRAFT'}
-                  </span>
+                  </span>`}
                   <span class="px-2 py-0.5 rounded text-[11px] font-bold ${open ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'}">
                     ${open ? 'DIBUKA' : 'DITUTUP'}
                   </span>
@@ -3314,6 +3338,12 @@ function renderAdminFormsList() {
                 class="btn-tap inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-cream-100 hover:bg-cream-200 text-navy-800 text-xs font-semibold" title="Duplikat">
                 <i data-lucide="copy" class="w-3.5 h-3.5"></i> Duplikat
               </button>
+              <button type="button" onclick="toggleArchiveForm('${esc(f.id)}', ${f.archived ? 'false' : 'true'})"
+                class="btn-tap inline-flex items-center gap-1.5 px-3 py-2 rounded-md ${f.archived ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'} text-xs font-semibold"
+                title="${f.archived ? 'Pulihkan dari Arsip' : 'Arsipkan Formulir'}">
+                <i data-lucide="${f.archived ? 'archive-restore' : 'archive'}" class="w-3.5 h-3.5"></i>
+                ${f.archived ? 'Pulihkan' : 'Arsipkan'}
+              </button>
               <button type="button" onclick="openApplicantForm('${esc(f.id)}')"
                 class="btn-tap inline-flex items-center gap-1.5 px-3 py-2 rounded-md bg-cream-100 hover:bg-cream-200 text-navy-800 text-xs font-semibold" title="Lihat Formulir">
                 <i data-lucide="eye" class="w-3.5 h-3.5"></i>
@@ -3325,7 +3355,7 @@ function renderAdminFormsList() {
             </div>
           </div>`;
       }).join('')}
-    </div>`;
+    </div>`}`;
 }
 
 function getRegularTemplateQuestions() {
@@ -3529,6 +3559,18 @@ function createNewForm() {
   ui.editorSubTab = 'info';
   ui.adminTab = 'editor';
   showToast('Formulir baru dibuat! Silakan lengkapi detailnya.');
+  render();
+}
+
+function toggleArchiveForm(id, archiveVal) {
+  const f = getFormById(id);
+  if (!f) return;
+  f.archived = !!archiveVal;
+  if (f.archived) f.published = false;
+  saveState();
+  showToast(f.archived
+    ? 'Formulir diarsipkan. Data pendaftar tetap aman & tidak tampil di layar pendaftar.'
+    : 'Formulir dipulihkan ke daftar aktif (status: Draft).');
   render();
 }
 
@@ -3988,6 +4030,10 @@ function renderAdminFormEditor() {
         </span>
         <button type="button" onclick="saveActiveFormExplicit()" class="btn-tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-white border border-cream-200 text-xs font-bold text-navy-800 hover:bg-cream-50">
           <i data-lucide="save" class="w-4 h-4"></i> Simpan
+        </button>
+        <button type="button" onclick="toggleArchiveForm('${esc(f.id)}', ${f.archived ? 'false' : 'true'})"
+          class="btn-tap inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md text-xs font-bold ${f.archived ? 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'}">
+          <i data-lucide="${f.archived ? 'archive-restore' : 'archive'}" class="w-4 h-4"></i> ${f.archived ? 'Pulihkan' : 'Arsipkan'}
         </button>
         <button type="button" onclick="publishActiveForm(${isPub ? 'false' : 'true'})"
           class="btn-tap inline-flex items-center gap-1.5 px-4 py-2 rounded-md text-xs font-bold ${isPub ? 'bg-amber-100 hover:bg-amber-200 text-amber-900' : 'bg-emerald-600 hover:bg-emerald-700 text-white'}">
